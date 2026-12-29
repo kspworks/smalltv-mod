@@ -194,8 +194,12 @@ static bool parseScreen(JsonObjectConst o, const char* name, HaScreen& sc) {
 // ---------------------------------------------------------------------------
 // Store mechanics
 // ---------------------------------------------------------------------------
-static void markChanged() {
-  g_dirty = true;
+static bool expired(const HaScreen& sc, uint32_t now) {
+  return sc.expiresAt && (int32_t)(now - sc.expiresAt) >= 0;
+}
+
+static void markChanged(bool repaint = true) {
+  if (repaint) g_dirty = true;
   g_persistDue = true;
   g_lastChange = millis();
 }
@@ -211,6 +215,21 @@ static uint8_t slotPos(const char* name, bool* found) {
   }
   *found = false;
   return i;
+}
+
+// Checksum (FNV-1a) of everything a screen shows: all of it but expiresAt,
+// which moves on with every refresh. parseScreen() clears the slot first, so
+// the unused rest of the pools and the padding are always zero. Any change of
+// a single byte changes the sum.
+static uint32_t screenSum(const HaScreen& sc) {
+  const uint8_t* b = (const uint8_t*)&sc;
+  const size_t skip = offsetof(HaScreen, expiresAt);
+  uint32_t h = 2166136261UL;
+  for (size_t i = 0; i < sizeof(HaScreen); i++) {
+    if (i == skip) i += sizeof(sc.expiresAt);
+    h = (h ^ b[i]) * 16777619UL;
+  }
+  return h;
 }
 
 static void deleteAt(uint8_t idx) {
@@ -245,17 +264,19 @@ void haScreensApply(const char* slot, const uint8_t* payload, size_t len) {
     memmove(&g_screens[idx + 1], &g_screens[idx], (g_count - idx) * sizeof(HaScreen));
     g_count++;
   }
-  parseScreen(doc.as<JsonObjectConst>(), slot, g_screens[idx]);
-  markChanged();
+  // A refresh with the same content only moves the deadline: no repaint. A new
+  // slot, and one that had expired and so was off the screen, always repaints.
+  // The two sums stand in for a second copy of the screen (4.9 KB).
+  HaScreen& sc = g_screens[idx];
+  const bool shown = found && !expired(sc, millis());
+  const uint32_t before = shown ? screenSum(sc) : 0;
+  parseScreen(doc.as<JsonObjectConst>(), slot, sc);
+  markChanged(!shown || screenSum(sc) != before);
 }
 
 // ---------------------------------------------------------------------------
 // Renderer view + dirty tracking
 // ---------------------------------------------------------------------------
-static bool expired(const HaScreen& sc, uint32_t now) {
-  return sc.expiresAt && (int32_t)(now - sc.expiresAt) >= 0;
-}
-
 uint8_t haScreensLive() {
   uint32_t now = millis();
   uint8_t n = 0;

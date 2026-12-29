@@ -92,6 +92,8 @@ const HaScreen* haScreenAt(uint8_t liveIndex);
 
 // Set on any store change (set/delete/parse); the renderer takes it once per
 // repaint so a screen pushed over MQTT shows up without waiting for rotation.
+// Not set by a message that repeats what its slot already shows: that one only
+// extends the ttl.
 bool haScreensTakeDirty();
 
 // Web UI "clear screens" (/api/ha/clear). Copies the current slot names (up to
