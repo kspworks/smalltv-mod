@@ -308,7 +308,21 @@ static void repaintRule() {
   haScreensService();           CHECK(g_writes == 0, "not before the debounce");
   g_now += HA_PERSIST_DEBOUNCE_MS; haScreensService(); CHECK(g_writes == 1 && g_file.find("87") != std::string::npos, "%d writes", g_writes);
   LittleFS.onOpen = nullptr;
-  // Every single byte of every element counts.
+  // One field changed and nothing else, in each of the pools too.
+  const char* pairs[][3] = {
+    { "{\"t\":\"bitmap\",\"x\":9,\"y\":9,\"w\":16,\"h\":2,\"c\":\"#FFFFFF\",\"d\":\"%s\"}", "12345678", "12345679" },
+    { "{\"t\":\"icon\",\"x\":9,\"y\":9,\"c\":\"#FFFFFF\",\"v\":\"%s\"}", "window-open", "window-opem" },
+    { "{\"t\":\"text\",\"x\":9,\"y\":9,\"c\":\"#FFFFFF\",\"v\":\"%s\"}", "19.9 \xC2\xB0""C", "20.0 \xC2\xB0""C" },
+    { "{\"t\":\"text\",\"x\":9,\"y\":9,\"c\":\"#FFFFFF\",\"v\":\"x\",\"a\":\"%s\"}", "l", "r" },
+    { "{\"t\":\"text\",\"x\":9,\"y\":9,\"c\":\"#FFFFFF\",\"v\":\"x\",\"s\":%s}", "2", "3" },
+    { "{\"t\":\"line\",\"x\":9,\"y\":9,\"x2\":50,\"c\":\"#FFFFFF\",\"y2\":%s}", "60", "61" },
+  };
+  for (auto& p : pairs) {
+    clearStore(); publish("a", screen(fmt(p[0], p[1]))); repaints();
+    publish("a", screen(fmt(p[0], p[1]))); CHECK(!repaints(), "repeated: %s %s", p[0], p[1]);
+    publish("a", screen(fmt(p[0], p[2]))); CHECK(repaints(), "changed: %s %s", p[0], p[2]);
+  }
+  // Random elements, one replaced by another.
   int missed = 0, tried = 0;
   for (int i = 0; i < 4000; i++) {
     const std::string a = screen(randomPrim()), b = screen(randomPrim());
