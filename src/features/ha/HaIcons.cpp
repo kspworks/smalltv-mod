@@ -216,11 +216,11 @@ static const HaIconEntry kIcons[] = {
   { "x",             ic_x },
 };
 
-bool haDrawIcon(const char* name, int x, int y, int s, uint16_t color) {
+bool haDrawIcon(const char* name, int x, int y, int s, uint16_t color, Arduino_GFX* target) {
   if (!name || !name[0]) return false;
   for (uint8_t i = 0; i < sizeof(kIcons) / sizeof(kIcons[0]); i++) {
     if (strcmp(kIcons[i].name, name)) continue;
-    Arduino_GFX* gfx = gfxDev();
+    Arduino_GFX* gfx = target ? target : gfxDev();
     if (!gfx) return false;
     G = gfx; S = constrain(s, 1, 8); C = color; OX = x; OY = y;
     kIcons[i].draw();

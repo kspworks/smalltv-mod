@@ -7,8 +7,11 @@
 #pragma once
 #include <Arduino.h>
 
+class Arduino_GFX;
+
 // Draw icon `name` with its 24x24 logical box scaled by s at top-left (x,y).
 // Rendered size is 24*s px; strokes are max(1,s) px thick. Returns false when
 // the name is unknown — the caller skips it silently (forgiving-parse
-// contract), so nothing is drawn in that case.
-bool haDrawIcon(const char* name, int x, int y, int s, uint16_t color);
+// contract), so nothing is drawn in that case. `target` is what to draw on;
+// null is the panel.
+bool haDrawIcon(const char* name, int x, int y, int s, uint16_t color, Arduino_GFX* target = nullptr);
