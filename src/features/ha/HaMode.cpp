@@ -5,18 +5,53 @@
 #include "Gfx.h"
 #include "HaScreens.h"
 #include "HaIcons.h"
+#include "WifiReserve.h"
 
 HaMode g_haMode;
 
-// Replay one stored screen onto the panel. Every colour goes through gfxTint()
-// so the Display tab's per-channel gain applies to pushed screens too.
-static void renderScreen(const HaScreen& sc, uint8_t pageIndex, uint8_t pageCount) {
-  Arduino_GFX* gfx = gfxDev();
-  if (!gfx) return;
+// Rows [y0, y0 + rows) of the screen as a draw target, like the rain radar's
+// BandGfx. It has the size of the whole panel, so the library places, clips
+// and drops everything as it does on the panel, and only then are the pixels
+// outside the band left out. A target of the band's own size, with y shifted,
+// would lose text at the band edges: drawChar() skips a font pixel that does
+// not fit whole.
+class HaBand : public Arduino_GFX {
+ public:
+  HaBand(uint16_t* px, int h) : Arduino_GFX(TFT_WIDTH, TFT_HEIGHT), buf(px), rows(h) {
+    setTextWrap(false);   // as gfxBegin() sets the panel
+  }
+  bool begin(int32_t) override { return true; }
+  void writePixelPreclipped(int16_t x, int16_t y, uint16_t c) override {
+    if (y >= y0 && y < y0 + rows) buf[(y - y0) * TFT_WIDTH + x] = c;
+  }
+  void writeFastVLine(int16_t x, int16_t y, int16_t h, uint16_t c) override { writeFillRect(x, y, 1, h, c); }
+  void writeFastHLine(int16_t x, int16_t y, int16_t w, uint16_t c) override { writeFillRect(x, y, w, 1, c); }
+  void writeFillRectPreclipped(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t c) override {
+    const int a = y > y0 ? y : y0, b = (y + h < y0 + rows) ? y + h : y0 + rows;
+    for (int r = a; r < b; r++) {
+      uint16_t* px = buf + (r - y0) * TFT_WIDTH + x;
+      for (int i = 0; i < w; i++) px[i] = c;
+    }
+  }
+  uint16_t* const buf;
+  const int rows;
+  int y0 = 0;
+};
+
+// Replay one stored screen onto `gfx`, of which only the rows [y0, y1) are
+// wanted. Every colour goes through gfxTint() so the Display tab's per-channel
+// gain applies to pushed screens too.
+static void drawScreen(Arduino_GFX* gfx, const HaScreen& sc, uint8_t pageIndex, uint8_t pageCount, int y0, int y1) {
   gfx->fillScreen(gfxTint(sc.bg));
 
   for (uint8_t i = 0; i < sc.primCount; i++) {
     const HaPrim& p = sc.prims[i];
+    // Text and bitmaps cost the most and have an exact height: skip those with
+    // no row in the band.
+    if (p.type == HA_P_TEXT || p.type == HA_P_BITMAP) {
+      const int h = (p.type == HA_P_TEXT ? GFX_FONT_H : p.y2) * (p.aux ? p.aux : 1);
+      if (p.y >= y1 || p.y + h <= y0) continue;
+    }
     uint16_t c = gfxTint(p.color);
     switch (p.type) {
       case HA_P_FILL:
@@ -52,7 +87,7 @@ static void renderScreen(const HaScreen& sc, uint8_t pageIndex, uint8_t pageCoun
         int w = 24 * sz;   // the icon's 24x24 logical box scaled by s
         int x = (p.align == HA_A_CENTER) ? p.x - w / 2
               : (p.align == HA_A_RIGHT)  ? p.x - w : p.x;
-        haDrawIcon(v, x, p.y, sz, c);   // unknown names skip silently
+        haDrawIcon(v, x, p.y, sz, c, gfx);   // unknown names skip silently
         break;
       }
       case HA_P_BITMAP: {
@@ -87,6 +122,33 @@ static void renderScreen(const HaScreen& sc, uint8_t pageIndex, uint8_t pageCoun
     for (uint8_t i = 0; i < pageCount; i++)
       gfx->fillCircle(x0 + i * 10 + 2, 230, 2, i == pageIndex ? C_WHITE : C_DGRAY);
   }
+}
+
+// Draw the screen in bands off the panel and send them top to bottom, so every
+// pixel goes from its old value straight to its new one. Drawn on the panel,
+// the background fill showed as a flash on every update. The buffer lives for
+// one render only, and is not taken when that would leave the Wi-Fi short of
+// heap. With no room for the smallest band the screen is drawn directly.
+static void renderScreen(const HaScreen& sc, uint8_t pageIndex, uint8_t pageCount) {
+  Arduino_GFX* gfx = gfxDev();
+  if (!gfx) return;
+  static const uint8_t kRows[] = { 24, 16, 8 };   // each divides TFT_HEIGHT
+  for (uint8_t rows : kRows) {
+    const size_t bytes = (size_t)TFT_WIDTH * rows * sizeof(uint16_t);
+    if (ESP.getFreeHeap() < bytes + WifiReserveFreeHeap) continue;
+    uint16_t* buf = (uint16_t*)malloc(bytes);
+    if (!buf) continue;
+    HaBand band(buf, rows);
+    gfxBlitBegin();
+    for (; band.y0 < TFT_HEIGHT; band.y0 += rows) {
+      drawScreen(&band, sc, pageIndex, pageCount, band.y0, band.y0 + rows);
+      gfxBlitRow(buf, (uint32_t)TFT_WIDTH * rows);
+    }
+    gfxBlitEnd();
+    free(buf);
+    return;
+  }
+  drawScreen(gfx, sc, pageIndex, pageCount, 0, TFT_HEIGHT);
 }
 
 // Empty store: say what the device is waiting for and where to publish.
