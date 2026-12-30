@@ -24,6 +24,7 @@ class __FlashStringHelper;
 static inline void pinMode(int, int) {}
 static inline void digitalWrite(int, int) {}
 static inline void analogWrite(int, int) {}
+static inline bool ledcAttach(uint8_t, uint32_t, uint8_t) { return true; }
 static inline void delay(uint32_t) {}
 
 struct EspClass {
